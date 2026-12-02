@@ -9,6 +9,11 @@ const field = (page: Page) => page.getByRole("textbox", { name: "text or link" }
 const code = (page: Page) => page.getByRole("img", { name: /^QR code/ });
 const savePng = (page: Page) => page.getByRole("button", { name: "save as png" });
 const saveSvg = (page: Page) => page.getByRole("button", { name: "save as svg" });
+/** Why there's no code: shown where the code would be, and said by the status. */
+async function says(page: Page, words: string) {
+  await expect(page.locator("p[aria-hidden]", { hasText: words })).toBeVisible();
+  await expect(page.getByRole("status")).toHaveText(words);
+}
 
 /** Reads a picture with jsQR, in the page: an SVG's markup or a PNG, as a data URL. */
 async function read(page: Page, url: string) {
@@ -101,19 +106,76 @@ test("clicking the code saves it, as the original did", async ({ page }) => {
 
 test("nothing to draw, or more than a code can hold, says so", async ({ page }) => {
   await field(page).fill("");
-  await expect(page.getByText("Type something to see its code.")).toBeVisible();
+  await says(page, "Type something to see its code.");
   await expect(savePng(page)).toBeDisabled();
   await expect(saveSvg(page)).toBeDisabled();
   await field(page).fill("a".repeat(3000));
-  await expect(page.getByText("That's more than a QR code can hold. Try something shorter.")).toBeVisible();
+  await says(page, "That's more than a QR code can hold. Try something shorter.");
   await expect(code(page)).toHaveCount(0);
+  await expect(page.getByText("or click the QR code to save it")).toHaveCount(0);
+});
+
+test("a screen reader hears why there's no code: the status is there all along, and says it", async ({ page }) => {
+  // a live region must be in the page before its words change, or it isn't announced
+  const status = page.getByRole("status");
+  await expect(status).toHaveCount(1);
+  await expect(status).toHaveText("");
+  await field(page).fill("a".repeat(3000));
+  await expect(status).toHaveText("That's more than a QR code can hold. Try something shorter.");
+  await field(page).fill("short again");
+  await expect(status).toHaveText("");
+  await page.getByRole("button", { name: "wi-fi" }).click();
+  await expect(status).toHaveText("Name the network to see its code.");
+});
+
+test("a phone's keyboard leaves what's typed as typed: no capital, no correction", async ({ page }) => {
+  // a network's name and password are case-sensitive, and a link is lower-case: "Home" joins no network
+  const asTyped = async (el: ReturnType<Page["getByRole"]>) => {
+    await expect(el).toHaveAttribute("autocapitalize", "none");
+    await expect(el).toHaveAttribute("autocorrect", "off");
+    await expect(el).toHaveAttribute("spellcheck", "false");
+  };
+  await asTyped(field(page));
+  await page.getByRole("button", { name: "wi-fi" }).click();
+  await asTyped(page.getByRole("textbox", { name: "network name" }));
+  await asTyped(page.getByLabel("password", { exact: true }));
+});
+
+test("a long text names its code in a few words, not all of them", async ({ page }) => {
+  await field(page).fill("word ".repeat(200));
+  const name = await code(page).getAttribute("aria-label");
+  expect(name!.length).toBeLessThan(120);
+  expect(name).toMatch(/^QR code for word word .*…$/);
+});
+
+test("the page says the text is kept, and where", async ({ page }) => {
+  await expect(page.getByText("What you type here is kept in this browser, for next time.")).toBeVisible();
+  // beside the field, not in its name
+  await expect(field(page)).toHaveAccessibleName("text or link");
+});
+
+test("with storage blocked, it opens on vvhybe.com and draws as you type", async ({ page }) => {
+  const errors: string[] = [];
+  page.on("pageerror", (e) => errors.push(e.message));
+  await page.addInitScript(() => {
+    Object.defineProperty(window, "localStorage", {
+      get() {
+        throw new DOMException("blocked", "SecurityError");
+      },
+    });
+  });
+  await page.reload();
+  await expect(field(page)).toHaveValue("https://vvhybe.com");
+  await field(page).fill("still drawn");
+  expect(await onScreen(page)).toBe("still drawn");
+  expect(errors).toEqual([]);
 });
 
 test("a Wi-Fi network becomes a code that phones join it with", async ({ page }) => {
   await page.getByRole("group", { name: "what the code holds" }).getByRole("button", { name: "wi-fi" }).click();
-  await expect(page.getByText("Name the network to see its code.")).toBeVisible();
+  await says(page, "Name the network to see its code.");
   await page.getByRole("textbox", { name: "network name" }).fill("home;net");
-  await expect(page.getByText("Add its password, or say it's open.")).toBeVisible();
+  await says(page, "Add its password, or say it's open.");
   await page.getByLabel("password", { exact: true }).fill("p@ss:word");
   await expect(code(page)).toHaveAccessibleName("QR code to join home;net");
   // the format's own characters come escaped, so the phone reads the name and password whole
@@ -139,6 +201,15 @@ test("the password is hidden until asked for, and never kept", async ({ page }) 
   await page.getByRole("button", { name: "show the password" }).click();
   await expect(password).toHaveAttribute("type", "text");
   await page.getByRole("button", { name: "hide the password" }).click();
+  await expect(password).toHaveAttribute("type", "password");
+  // shown, then left: it comes back hidden, whether the form was left for the text or the network was opened
+  await page.getByRole("button", { name: "show the password" }).click();
+  await page.getByRole("button", { name: "text or link" }).click();
+  await page.getByRole("button", { name: "wi-fi" }).click();
+  await expect(password).toHaveAttribute("type", "password");
+  await page.getByRole("button", { name: "show the password" }).click();
+  await page.getByRole("combobox", { name: "security" }).selectOption("nopass");
+  await page.getByRole("combobox", { name: "security" }).selectOption("WPA");
   await expect(password).toHaveAttribute("type", "password");
 
   const stored = await page.evaluate(() => JSON.stringify({ ...localStorage }));

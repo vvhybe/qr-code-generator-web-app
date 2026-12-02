@@ -21,10 +21,15 @@ const HUES = "[--qr:#8a2be2] [--qr-lit:#bf88f3] light:[--qr-lit:#8a2be2]";
 /** the original's buttons: blue violet, a little bounce when pointed at, a squeeze when pressed */
 const BUTTON =
   "flex flex-1 basis-34 items-center justify-center gap-2 rounded-lg px-3 py-2.5 whitespace-nowrap text-sm font-semibold transition-transform disabled:opacity-40 motion-safe:enabled:hover:scale-[1.04] motion-safe:enabled:active:scale-90";
+/** a phone's keyboard leaves these as typed: a link is lower-case, a network's name and password are case-sensitive */
+const AS_TYPED = { autoCapitalize: "none", autoCorrect: "off", spellCheck: false } as const;
 const FIELD =
   "w-full rounded-lg border-2 border-edge bg-fg/5 px-3 py-2.5 outline-none placeholder:text-dim selection:bg-(--qr) selection:text-white focus:border-(--qr)";
 
 type Mode = "text" | "wifi";
+
+/** a few words of a long text, enough to name its code by */
+const gist = (text: string) => (text.length > 80 ? `${text.slice(0, 80).trimEnd()}…` : text);
 
 const SECURITY: { id: Security; label: string }[] = [
   { id: "WPA", label: "WPA, WPA2 or WPA3" },
@@ -63,8 +68,8 @@ export function Qr() {
   // what the code is named after, on screen and in its file's name
   const name =
     mode === "text"
-      ? { label: `QR code for ${text}`, file: (ext: "png" | "svg") => fileName("qr", text, ext) }
-      : { label: `QR code to join ${wifi.ssid}`, file: (ext: "png" | "svg") => fileName("wifi", wifi.ssid, ext) };
+      ? { label: `QR code for ${gist(text)}`, file: (ext: "png" | "svg") => fileName("qr", text, ext) }
+      : { label: `QR code to join ${gist(wifi.ssid)}`, file: (ext: "png" | "svg") => fileName("wifi", wifi.ssid, ext) };
 
   const write = (value: string) => {
     setText(value);
@@ -75,6 +80,11 @@ export function Qr() {
     }
   };
   const edit = (change: Partial<Wifi>) => setWifi((w) => ({ ...w, ...change }));
+  // a password shown and then left (for the text, or an open network) comes back hidden
+  const leave = (to: Mode) => {
+    setMode(to);
+    setShown(false);
+  };
 
   const empty =
     mode === "text"
@@ -107,7 +117,7 @@ export function Qr() {
               <button
                 key={id}
                 aria-pressed={mode === id}
-                onClick={() => setMode(id)}
+                onClick={() => leave(id)}
                 className={cx(
                   "flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-semibold",
                   mode === id ? "bg-(--qr) text-white" : "text-dim hover:text-fg",
@@ -120,23 +130,26 @@ export function Qr() {
           </div>
 
           {mode === "text" ? (
-            <Field label="text or link">
-              <textarea
-                value={text}
-                rows={3}
-                spellCheck={false}
-                placeholder="e.g. https://vvhybe.com"
-                onChange={(e) => write(e.target.value)}
-                className={cx(FIELD, "resize-none break-all")}
-              />
-            </Field>
+            <div className="grid gap-1.5">
+              <Field label="text or link">
+                <textarea
+                  value={text}
+                  rows={3}
+                  {...AS_TYPED}
+                  placeholder="e.g. https://vvhybe.com"
+                  onChange={(e) => write(e.target.value)}
+                  className={cx(FIELD, "resize-none break-all")}
+                />
+              </Field>
+              <p className="text-xs text-dim">What you type here is kept in this browser, for next time.</p>
+            </div>
           ) : (
             <div className="grid gap-4">
               <Field label="network name">
                 <input
                   value={wifi.ssid}
                   autoComplete="off"
-                  spellCheck={false}
+                  {...AS_TYPED}
                   placeholder="e.g. home"
                   onChange={(e) => edit({ ssid: e.target.value })}
                   className={FIELD}
@@ -145,7 +158,10 @@ export function Qr() {
               <Field label="security">
                 <select
                   value={wifi.security}
-                  onChange={(e) => edit({ security: e.target.value as Security })}
+                  onChange={(e) => {
+                    edit({ security: e.target.value as Security });
+                    setShown(false);
+                  }}
                   className={cx(FIELD, "*:bg-bg")}
                 >
                   {SECURITY.map((s) => (
@@ -166,7 +182,7 @@ export function Qr() {
                       type={shown ? "text" : "password"}
                       value={wifi.password}
                       autoComplete="off"
-                      spellCheck={false}
+                      {...AS_TYPED}
                       onChange={(e) => edit({ password: e.target.value })}
                       className={cx(FIELD, "pr-11")}
                     />
@@ -211,10 +227,18 @@ export function Qr() {
               </svg>
             </div>
           ) : (
-            <p className="grid aspect-square w-full max-w-72 place-items-center rounded-2xl border-2 border-dashed border-edge p-6 text-center text-sm text-dim">
+            // the status below says it to a screen reader
+            <p
+              aria-hidden
+              className="grid aspect-square w-full max-w-72 place-items-center rounded-2xl border-2 border-dashed border-edge p-6 text-center text-sm text-dim"
+            >
               {empty}
             </p>
           )}
+          {/* always in the page, so a screen reader hears it change: why there's no code, or nothing */}
+          <p role="status" className="sr-only">
+            {code ? "" : empty}
+          </p>
 
           <p className="h-4 text-xs text-dim tabular-nums">
             {code && (
@@ -238,9 +262,11 @@ export function Qr() {
               save as svg
             </button>
           </div>
-          <p className="text-xs text-dim">
-            or click the <span className="text-(--qr-lit)">QR</span> code to save it
-          </p>
+          {code && (
+            <p className="text-xs text-dim">
+              or click the <span className="text-(--qr-lit)">QR</span> code to save it
+            </p>
+          )}
         </div>
       </div>
 
